@@ -6,6 +6,7 @@
 node_modules/
 **/node_modules/
 node_modules
+server/uploads/
 # Environment files / secrets  (NEVER commit these)
 .env
 .env.local
