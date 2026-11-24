@@ -5,7 +5,7 @@
 # Dependencies
 node_modules/
 **/node_modules/
-
+node_modules
 # Environment files / secrets  (NEVER commit these)
 .env
 .env.local
