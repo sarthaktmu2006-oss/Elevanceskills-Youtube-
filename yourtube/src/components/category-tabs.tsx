@@ -20,13 +20,14 @@ export default function CategoryTabs() {
   const [activeCategory, setActiveCategory] = useState("All");
 
   return (
-    <div className="sticky top-14 z-30 theme-page flex gap-3 overflow-x-auto py-3 scrollbar-hide">
+    <nav aria-label="Video categories" className="sticky top-[60px] md:top-[68px] z-30 theme-page flex gap-2 overflow-x-auto py-3 scrollbar-hide">
       {categories.map((category) => {
         const isActive = activeCategory === category;
         return (
           <button
             key={category}
             type="button"
+            aria-pressed={isActive}
             onClick={() => setActiveCategory(category)}
             className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
               isActive
@@ -38,6 +39,6 @@ export default function CategoryTabs() {
           </button>
         );
       })}
-    </div>
+    </nav>
   );
 }

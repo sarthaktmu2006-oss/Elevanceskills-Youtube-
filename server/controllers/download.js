@@ -1,5 +1,6 @@
 import path from "path";
 import fs from "fs";
+import mongoose from "mongoose";
 import Download from "../Modals/download.js";
 import Video from "../Modals/video.js";
 import { isFreePlan } from "../utils/plans.js";
@@ -7,6 +8,8 @@ import { isFreePlan } from "../utils/plans.js";
 // Day boundary in IST (UTC+5:30). The app targets an Indian audience, so the
 // "1 free download per day" window should reset at local midnight, not UTC.
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
+const getIstDateKey = () => new Date(Date.now() + IST_OFFSET_MS).toISOString().slice(0, 10);
 
 const getStartOfIstDay = () => {
   const nowIst = new Date(Date.now() + IST_OFFSET_MS);
@@ -38,6 +41,8 @@ export const downloadVideo = async (req, res) => {
   const { videoId } = req.params;
   const user = req.authUser;
 
+  if (!mongoose.Types.ObjectId.isValid(videoId)) return res.status(400).json({ message: "Invalid video id" });
+
   try {
     const video = await Video.findById(videoId);
     if (!video) {
@@ -57,7 +62,11 @@ export const downloadVideo = async (req, res) => {
       }
     }
 
-    const filePath = path.join(process.cwd(), video.filepath);
+    const uploadsRoot = path.resolve(process.cwd(), "uploads");
+    const filePath = path.resolve(process.cwd(), video.filepath);
+    if (!filePath.startsWith(`${uploadsRoot}${path.sep}`)) {
+      return res.status(403).json({ message: "Video file is not available for download" });
+    }
     if (!fs.existsSync(filePath)) {
       return res
         .status(404)
@@ -66,11 +75,20 @@ export const downloadVideo = async (req, res) => {
 
     // Record the download first so a mid-stream disconnect still counts against
     // the daily quota (prevents trivially bypassing the free-tier limit).
-    await Download.create({
-      userId: user._id,
-      videoId: video._id,
-      downloadedAt: new Date(),
-    });
+    try {
+      await Download.create({
+        userId: user._id,
+        videoId: video._id,
+        downloadedAt: new Date(),
+        ...(isFreePlan(user.plan) ? { freeQuotaDate: getIstDateKey() } : {}),
+      });
+    } catch (error) {
+      // The partial unique index serializes concurrent free downloads for an IST day.
+      if (isFreePlan(user.plan) && error?.code === 11000) {
+        return res.status(403).json({ reason: "limit_reached", message: "Free plan allows 1 download per day. Upgrade for unlimited downloads." });
+      }
+      throw error;
+    }
 
     const downloadName = buildDownloadName(video, filePath);
 
@@ -96,6 +114,7 @@ export const getDownloadHistory = async (req, res) => {
   try {
     const history = await Download.find({ userId: req.authUser._id })
       .sort({ downloadedAt: -1 })
+      .limit(200)
       .populate({
         path: "videoId",
         model: "videofiles",

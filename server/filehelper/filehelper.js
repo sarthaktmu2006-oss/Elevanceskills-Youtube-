@@ -1,25 +1,20 @@
-"use strict";
 import multer from "multer";
+import fs from "fs";
+import path from "path";
+import { randomUUID } from "crypto";
+
+const uploadDirectory = path.resolve(process.cwd(), "uploads");
+fs.mkdirSync(uploadDirectory, { recursive: true });
 const storage = multer.diskStorage({
-  destination: (req, res, cb) => {
-    cb(null, "uploads");
-  },
-  filename: (req, file, cb) => {
-    cb(
-      null,
-      new Date().toISOString().replace(/:/g, "-") + "-" + file.originalname
-    );
+  destination: (_req, _file, cb) => cb(null, uploadDirectory),
+  filename: (_req, file, cb) => {
+    const ext = path.extname(path.basename(file.originalname || "")).slice(0, 12).replace(/[^.a-zA-Z0-9]/g, "");
+    cb(null, `${randomUUID()}${ext}`);
   },
 });
-const filefilter = (req, file, cb) => {
-  // Accept any video container/codec. Anything that isn't already a
-  // browser-playable H.264 MP4 (e.g. HEVC, .mov, .webm) is converted after
-  // upload by the media service, so we don't need to restrict to video/mp4 here.
-  if (file.mimetype && file.mimetype.startsWith("video/")) {
-    cb(null, true);
-  } else {
-    cb(null, false);
-  }
+const filefilter = (_req, file, cb) => {
+  if (file.mimetype && file.mimetype.startsWith("video/")) cb(null, true);
+  else cb(Object.assign(new Error("Only video files are accepted"), { status: 400 }));
 };
-const upload = multer({ storage: storage, fileFilter: filefilter });
+const upload = multer({ storage, fileFilter: filefilter, limits: { fileSize: 500 * 1024 * 1024, files: 1 } });
 export default upload;

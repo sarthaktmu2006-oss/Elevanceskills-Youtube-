@@ -1,36 +1,40 @@
-import nodemailer from "nodemailer";
 import { getPlanRupees, getWatchLimitMinutes } from "../utils/plans.js";
 
-const getTransporter = () => {
-  const user = process.env.EMAIL_USER;
-  const pass = process.env.EMAIL_PASS;
+const sendResendEmail = async ({ to, subject, text, html }) => {
+  const apiKey = process.env.RESEND_API_KEY?.trim();
+  const from = process.env.RESEND_FROM?.trim();
+  if (!apiKey || !from) return { delivered: false, reason: "resend_not_configured" };
 
-  if (!user || !pass) {
-    return null;
-  }
-
-  return nodemailer.createTransport({
-    service: "gmail",
-    auth: { user, pass },
+  const response = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ from, to: [to], subject, text, html }),
   });
+  if (!response.ok) {
+    const error = new Error("Resend email delivery failed");
+    error.status = response.status;
+    throw error;
+  }
+  const result = await response.json();
+  if (!result?.id) throw new Error("Resend did not return an email ID");
+  return { delivered: true, id: result.id };
 };
 
 export const sendOtpEmail = async (to, otp) => {
-  const transporter = getTransporter();
-
-  if (!transporter) {
-    console.log(`[DEV MODE] Email OTP for ${to}: ${otp}`);
-    return;
+  if (!process.env.RESEND_API_KEY || !process.env.RESEND_FROM) {
+    return { delivered: false, reason: "resend_not_configured" };
   }
-
-  await transporter.sendMail({
-    from: process.env.EMAIL_USER,
+  return sendResendEmail({
     to,
     subject: "YourTube sign-in verification code",
     text: `Your YourTube verification code is: ${otp}. It expires in 5 minutes.`,
     html: `<p>Your YourTube verification code is: <strong>${otp}</strong></p><p>It expires in 5 minutes.</p>`,
   });
 };
+
+const escapeHtml = (value) => String(value ?? "").replace(/[&<>\"']/g, (char) => ({
+  "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;",
+}[char]));
 
 const formatPlanName = (plan) =>
   plan ? plan.charAt(0).toUpperCase() + plan.slice(1) : "Free";
@@ -55,7 +59,7 @@ const buildInvoiceHtml = ({
       <p style="margin:4px 0 0;font-size:13px;opacity:.9;">Payment receipt & invoice</p>
     </div>
     <div style="border:1px solid #eee;border-top:none;padding:24px;border-radius:0 0 8px 8px;">
-      <p style="font-size:15px;">Hi ${name || "there"},</p>
+      <p style="font-size:15px;">Hi ${escapeHtml(name || "there")},</p>
       <p style="font-size:15px;">Thank you for upgrading. Your <strong>${formatPlanName(
         plan
       )}</strong> plan is now active.</p>
@@ -121,14 +125,8 @@ export const sendPlanInvoiceEmail = async ({
     timeStyle: "short",
   });
 
-  const transporter = getTransporter();
-  if (!transporter) {
-    console.log(
-      `[DEV MODE] Invoice email for ${to}: ${formatPlanName(
-        plan
-      )} plan, ₹${resolvedAmount}, invoice ${invoiceNumber}, payment ${paymentId}`
-    );
-    return;
+  if (!process.env.RESEND_API_KEY || !process.env.RESEND_FROM) {
+    return { delivered: false, reason: "resend_not_configured" };
   }
 
   const html = buildInvoiceHtml({
@@ -141,8 +139,7 @@ export const sendPlanInvoiceEmail = async ({
     dateLabel,
   });
 
-  await transporter.sendMail({
-    from: process.env.EMAIL_USER,
+  return sendResendEmail({
     to,
     subject: `Your YourTube ${formatPlanName(plan)} plan — invoice ${invoiceNumber}`,
     text: `Thank you for upgrading to the ${formatPlanName(

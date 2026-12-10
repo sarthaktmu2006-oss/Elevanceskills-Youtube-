@@ -10,7 +10,6 @@ import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import OtpInput from "./OtpInput";
 import { useUser } from "@/lib/useUser";
-import { useTheme } from "@/context/ThemeContext";
 import {
   getFirebaseAuthErrorMessage,
   signInWithGoogle,
@@ -18,10 +17,9 @@ import {
 } from "@/lib/firebase";
 import { signinWithPassword, completeLogin, savePhone } from "@/lib/authApi";
 import { sendOtp, verifyOtp } from "@/lib/otpApi";
-import { isSouthIndianState } from "@/lib/southIndia";
 import { toast } from "sonner";
 
-const OTP_COUNTDOWN_SECONDS = 300;
+const OTP_COUNTDOWN_SECONDS = 60;
 
 const AuthDialog = () => {
   const {
@@ -32,7 +30,7 @@ const AuthDialog = () => {
     handleAuthSuccess,
     loginWithToken,
   } = useUser();
-  const { detectedState } = useTheme();
+  const [otpChallengeToken, setOtpChallengeToken] = useState("");
 
   const [mode, setMode] = useState(authDialogMode);
   const [step, setStep] = useState<"credentials" | "otp">("credentials");
@@ -41,7 +39,7 @@ const AuthDialog = () => {
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [otpUserId, setOtpUserId] = useState("");
+
   const [otpChannel, setOtpChannel] = useState<"email" | "mobile">("email");
   const [otpDigits, setOtpDigits] = useState<string[]>(
     Array.from({ length: 6 }, () => "")
@@ -69,7 +67,7 @@ const AuthDialog = () => {
     setPhone("");
     setPassword("");
     setStep("credentials");
-    setOtpUserId("");
+    setOtpChallengeToken("");
     setOtpDigits(Array.from({ length: 6 }, () => ""));
     setOtpError("");
     setSecondsLeft(OTP_COUNTDOWN_SECONDS);
@@ -86,22 +84,19 @@ const AuthDialog = () => {
     return `${minutes}:${seconds.toString().padStart(2, "0")}`;
   };
 
-  const startOtpFlow = async (userId: string) => {
-    const channel = isSouthIndianState(detectedState) ? "email" : "mobile";
+  const startOtpFlow = async (challengeToken: string) => {
+    // Region and delivery channel are determined by the server from the request IP.
+    const response = await sendOtp(challengeToken);
 
-    // Send the code first; only advance to the OTP screen once it's on its way,
-    // so a delivery failure (e.g. no phone on file) keeps the user on sign-in.
-    await sendOtp(userId, channel);
-
-    setOtpUserId(userId);
-    setOtpChannel(channel);
+    setOtpChallengeToken(challengeToken);
+    setOtpChannel(response.channel);
     setStep("otp");
     setSecondsLeft(OTP_COUNTDOWN_SECONDS);
     setOtpDigits(Array.from({ length: 6 }, () => ""));
     setOtpError("");
 
     toast.success(
-      channel === "email"
+      response.channel === "email"
         ? "OTP sent to your email"
         : "OTP sent to your mobile"
     );
@@ -132,7 +127,7 @@ const AuthDialog = () => {
       }
 
       const signinData = await signinWithPassword(email, password);
-      await startOtpFlow(signinData.userId);
+      await startOtpFlow(signinData.challengeToken);
     } catch (error: any) {
       toast.error(
         error?.response?.data?.message ||
@@ -157,8 +152,8 @@ const AuthDialog = () => {
     setOtpError("");
 
     try {
-      await verifyOtp(otpUserId, otp);
-      const { result, token } = await completeLogin(otpUserId);
+      await verifyOtp(otpChallengeToken, otp);
+      const { result, token } = await completeLogin(otpChallengeToken);
       loginWithToken(result, token);
       toast.success("Signed in successfully");
       resetForm();
@@ -173,14 +168,15 @@ const AuthDialog = () => {
   };
 
   const handleResendOtp = async () => {
-    if (secondsLeft > 0 || !otpUserId) return;
+    if (secondsLeft > 0 || !otpChallengeToken) return;
 
     setIsSubmitting(true);
     setOtpError("");
 
     try {
-      await sendOtp(otpUserId, otpChannel);
-      setSecondsLeft(OTP_COUNTDOWN_SECONDS);
+      const response = await sendOtp(otpChallengeToken);
+      setOtpChannel(response.channel);
+      setSecondsLeft(response.resendAfterSeconds || OTP_COUNTDOWN_SECONDS);
       toast.success("OTP resent");
     } catch (error: any) {
       toast.error(error?.response?.data?.message || "Failed to resend OTP");

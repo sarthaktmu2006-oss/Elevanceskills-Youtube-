@@ -61,11 +61,16 @@ export default function WatchPage() {
   }, []);
 
   if (loading) {
-    return <div className="flex-1 p-4 theme-page">Loading...</div>;
+    return <main className="flex-1 min-h-screen theme-page p-4 md:p-8" aria-busy="true" aria-label="Loading video">
+      <div className="mx-auto max-w-7xl grid gap-6 lg:grid-cols-3">
+        <div className="space-y-5 lg:col-span-2"><div className="aspect-video rounded-2xl skeleton" /><div className="h-6 w-3/4 rounded skeleton" /><div className="h-16 rounded-2xl skeleton" /></div>
+        <div className="space-y-4">{[1,2,3].map((n) => <div key={n} className="h-24 rounded-2xl skeleton" />)}</div>
+      </div>
+    </main>;
   }
 
   if (!currentVideo) {
-    return <div className="flex-1 p-4 theme-page">Video not found</div>;
+    return <main className="flex min-h-[60vh] items-center justify-center theme-page p-6"><section role="status" className="max-w-md rounded-2xl border theme-border theme-card p-8 text-center"><h1 className="text-xl font-bold">Video unavailable</h1><p className="mt-2 theme-text-secondary">This video may have been removed or the link may be incorrect.</p><button type="button" onClick={() => router.push("/")} className="mt-5 rounded-xl bg-[var(--yt-red)] px-5 py-2.5 font-semibold text-white">Back to videos</button></section></main>;
   }
 
   return (

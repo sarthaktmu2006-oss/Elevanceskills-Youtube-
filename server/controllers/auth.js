@@ -3,6 +3,7 @@ import users from "../Modals/Auth.js";
 import Otp from "../Modals/Otp.js";
 import { verifyFirebaseIdToken, verifyEmailPassword } from "../services/firebaseAuth.js";
 import { signJwt } from "../services/jwt.js";
+import { createOtpChallengeToken, readOtpChallengeToken } from "../services/otp.js";
 
 const upsertUserFromFirebase = async (firebaseUser) => {
   let dbUser = await users.findOne({
@@ -28,7 +29,7 @@ const upsertUserFromFirebase = async (firebaseUser) => {
 };
 
 export const syncUser = async (req, res) => {
-  const { idToken } = req.body;
+  const { idToken } = req.body || {};
 
   if (!idToken) {
     return res.status(400).json({ message: "idToken is required" });
@@ -58,35 +59,18 @@ export const syncUser = async (req, res) => {
 };
 
 export const login = async (req, res) => {
-  const { email, name, image, idToken } = req.body;
-
-  if (idToken) {
-    return syncUser(req, res);
+  if (!req.body?.idToken) {
+    return res.status(401).json({ message: "A verified Firebase ID token is required" });
   }
-
-  if (!email) {
-    return res.status(400).json({ message: "Email is required" });
-  }
-
-  try {
-    const existingUser = await users.findOne({ email });
-
-    if (!existingUser) {
-      const newUser = await users.create({ email, name, image });
-      return res.status(201).json({ result: newUser });
-    }
-
-    return res.status(200).json({ result: existingUser });
-  } catch (error) {
-    console.error("Login error:", error);
-    return res.status(500).json({ message: "Something went wrong" });
-  }
+  return syncUser(req, res);
 };
 
 export const updateprofile = async (req, res) => {
   const { id: _id } = req.params;
-  const { channelname, description } = req.body;
+  const { channelname, description } = req.body || {};
 
+  if (channelname !== undefined && (typeof channelname !== "string" || channelname.trim().length > 120)) return res.status(400).json({ message: "Channel name must be 120 characters or fewer" });
+  if (description !== undefined && (typeof description !== "string" || description.length > 5000)) return res.status(400).json({ message: "Description must be 5000 characters or fewer" });
   if (!mongoose.Types.ObjectId.isValid(_id)) {
     return res.status(400).json({ message: "User unavailable..." });
   }
@@ -123,7 +107,7 @@ export const getCurrentUser = async (req, res) => {
 const PHONE_REGEX = /^\+?[1-9]\d{7,14}$/;
 
 export const updatePhone = async (req, res) => {
-  const { phone } = req.body;
+  const { phone } = req.body || {};
 
   if (!phone || !PHONE_REGEX.test(String(phone).trim())) {
     return res.status(400).json({
@@ -146,7 +130,7 @@ export const updatePhone = async (req, res) => {
 };
 
 export const signin = async (req, res) => {
-  const { email, password } = req.body;
+  const { email, password } = req.body || {};
 
   if (!email || !password) {
     return res.status(400).json({ message: "Email and password are required" });
@@ -170,11 +154,10 @@ export const signin = async (req, res) => {
       await dbUser.save();
     }
 
+    const challengeToken = createOtpChallengeToken(dbUser._id);
     return res.status(200).json({
       requiresOtp: true,
-      userId: dbUser._id,
-      email: dbUser.email,
-      phone: dbUser.phone || "",
+      challengeToken,
     });
   } catch (error) {
     console.error("Signin error:", error.message);
@@ -193,33 +176,21 @@ export const signin = async (req, res) => {
 };
 
 export const completeLogin = async (req, res) => {
-  const { userId } = req.body;
-
-  if (!userId) {
-    return res.status(400).json({ message: "userId is required" });
-  }
-
   try {
-    const recentOtp = await Otp.findOne({
-      userId,
-      used: true,
-      updatedAt: { $gte: new Date(Date.now() - 5 * 60 * 1000) },
-    }).sort({ updatedAt: -1 });
+    const challenge = readOtpChallengeToken(req.body?.challengeToken);
+    const consumed = await Otp.findOneAndUpdate(
+      { challengeId: challenge.challengeId, userId: challenge.userId, used: true, completedAt: null, expiresAt: { $gt: new Date() } },
+      { $set: { completedAt: new Date() } },
+      { new: true }
+    );
+    if (!consumed) return res.status(401).json({ message: "OTP verification required or sign-in challenge already used" });
 
-    if (!recentOtp) {
-      return res.status(401).json({ message: "OTP verification required" });
-    }
-
-    const user = await users.findById(userId);
-    if (!user) {
-      return res.status(404).json({ message: "User not found" });
-    }
-
-    const token = signJwt(user._id);
-
-    return res.status(200).json({ result: user, token });
+    const user = await users.findById(challenge.userId);
+    if (!user) return res.status(404).json({ message: "User not found" });
+    return res.status(200).json({ result: user, token: signJwt(user._id) });
   } catch (error) {
-    console.error("Complete login error:", error.message);
-    return res.status(500).json({ message: "Failed to complete login" });
+    if (error.name === "TokenExpiredError" || error.name === "JsonWebTokenError") return res.status(401).json({ message: "Sign-in challenge expired. Please sign in again." });
+    console.error("Complete login failure:", error.message);
+    return res.status(500).json({ message: "Failed to complete sign-in" });
   }
 };

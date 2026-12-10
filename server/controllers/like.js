@@ -1,10 +1,13 @@
 import video from "../Modals/video.js";
 import like from "../Modals/like.js";
+import mongoose from "mongoose";
 
 export const handlelike = async (req, res) => {
-  const { userId } = req.body;
+  const userId = req.authUser._id;
   const { videoId } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(videoId)) return res.status(400).json({ message: "Invalid video id" });
   try {
+    if (!await video.exists({ _id: videoId })) return res.status(404).json({ message: "Video not found" });
     const exisitinglike = await like.findOne({
       viewer: userId,
       videoid: videoId,
@@ -25,10 +28,12 @@ export const handlelike = async (req, res) => {
 };
 
 export const getallLikedVideo = async (req, res) => {
-  const { userId } = req.params;
+  const userId = req.authUser._id;
   try {
     const likevideo = await like
       .find({ viewer: userId })
+      .sort({ createdAt: -1 })
+      .limit(200)
       .populate({
         path: "videoid",
         model: "videofiles",

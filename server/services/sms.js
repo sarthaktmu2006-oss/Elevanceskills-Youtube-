@@ -9,15 +9,14 @@ const getSmsClient = () => {
   return twilio(sid, token);
 };
 
-// Sends the OTP over SMS. If Twilio isn't configured, logs the code to the
-// server console so local development still works (graceful dev fallback).
+// Sends the OTP over SMS. Missing Twilio configuration is reported as undelivered;
+// OTPs are never written to server logs.
 export const sendOtpSms = async (to, otp) => {
   const from = process.env.TWILIO_PHONE_NUMBER;
   const client = getSmsClient();
 
   if (!client || !from) {
-    console.log(`[DEV MODE] Mobile OTP for ${to || "unknown"}: ${otp}`);
-    return { delivered: false, dev: true };
+    return { delivered: false, reason: "sms_not_configured" };
   }
 
   if (!to) {

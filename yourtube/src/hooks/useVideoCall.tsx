@@ -6,12 +6,8 @@ import React, {
   useRef,
   useState,
 } from "react";
-import type {
-  Room,
-  LocalVideoTrack,
-  RemoteParticipant,
-  RemoteTrack,
-} from "twilio-video";
+import { Room, RoomEvent, Track, createLocalTracks, createLocalScreenTracks } from "livekit-client";
+import type { LocalTrack, RemoteTrack, Participant } from "livekit-client";
 import axiosInstance from "@/lib/axiosinstance";
 import {
   connectSocket,
@@ -62,11 +58,11 @@ const SCREEN_CLASS = "h-full w-full object-contain";
 
 function attachTrack(
   container: HTMLDivElement | null,
-  track: { attach: () => HTMLMediaElement },
+  track: { attach: () => HTMLElement },
   className: string = CAMERA_CLASS
 ) {
   if (!container) return;
-  const element = track.attach();
+  const element = track.attach() as HTMLMediaElement;
   element.className = className;
   container.innerHTML = "";
   container.appendChild(element);
@@ -76,7 +72,7 @@ function attachTrack(
 // dedicated hidden sink so re-rendering the video containers never stops sound.
 function attachAudioTrack(
   container: HTMLDivElement | null,
-  track: { attach: () => HTMLMediaElement }
+  track: { attach: () => HTMLElement }
 ) {
   if (!container) return;
   const element = track.attach();
@@ -101,7 +97,8 @@ export function VideoCallProvider({ children }: { children: React.ReactNode }) {
   const remoteScreenRef = useRef<HTMLDivElement>(null);
   const remoteAudioRef = useRef<HTMLDivElement>(null);
   const roomRef = useRef<Room | null>(null);
-  const screenTrackRef = useRef<LocalVideoTrack | null>(null);
+  const localTracksRef = useRef<LocalTrack[]>([]);
+  const screenTrackRef = useRef<LocalTrack | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -147,6 +144,8 @@ export function VideoCallProvider({ children }: { children: React.ReactNode }) {
       roomRef.current.disconnect();
       roomRef.current = null;
     }
+    localTracksRef.current.forEach((track) => track.stop());
+    localTracksRef.current = [];
 
     if (localVideoRef.current) localVideoRef.current.innerHTML = "";
     if (remoteVideoRef.current) remoteVideoRef.current.innerHTML = "";
@@ -169,7 +168,7 @@ export function VideoCallProvider({ children }: { children: React.ReactNode }) {
     setRemoteParticipantName("");
   }, [cleanupMedia]);
 
-  const fetchTwilioToken = useCallback(
+  const fetchLiveKitCredentials = useCallback(
     async (roomName: string) => {
       if (!user?._id) {
         throw new Error("Not authenticated");
@@ -180,7 +179,7 @@ export function VideoCallProvider({ children }: { children: React.ReactNode }) {
         identity: user._id,
       });
 
-      return response.data.token as string;
+      return response.data as { token: string; livekitHost: string };
     },
     [user?._id]
   );
@@ -202,113 +201,70 @@ export function VideoCallProvider({ children }: { children: React.ReactNode }) {
   // dedicated large panel, audio -> hidden sink. A single container per kind is
   // no longer cleared by the other, so camera + screen can show together.
   const attachRemoteTrack = useCallback((track: RemoteTrack) => {
-    if (track.kind === "video") {
-      if (track.name === "screen") {
-        attachTrack(remoteScreenRef.current, track, SCREEN_CLASS);
-        setRemoteScreenActive(true);
-      } else {
-        attachTrack(remoteVideoRef.current, track, CAMERA_CLASS);
-      }
-    } else if (track.kind === "audio") {
+    if (track.kind === Track.Kind.Video) {
+      const isScreen = track.source === Track.Source.ScreenShare;
+      attachTrack(isScreen ? remoteScreenRef.current : remoteVideoRef.current, track, isScreen ? SCREEN_CLASS : CAMERA_CLASS);
+      if (isScreen) setRemoteScreenActive(true);
+    } else if (track.kind === Track.Kind.Audio) {
       attachAudioTrack(remoteAudioRef.current, track);
     }
   }, []);
 
   const detachRemoteTrack = useCallback((track: RemoteTrack) => {
-    if (track.kind === "video" && track.name === "screen") {
-      track.detach().forEach((el) => el.remove());
+    track.detach().forEach((el) => el.remove());
+    if (track.source === Track.Source.ScreenShare) {
       if (remoteScreenRef.current) remoteScreenRef.current.innerHTML = "";
       setRemoteScreenActive(false);
-    } else if (track.kind === "audio") {
-      track.detach().forEach((el) => el.remove());
     }
   }, []);
 
-  const connectParticipantTracks = useCallback(
-    (participant: RemoteParticipant) => {
-      participant.tracks.forEach((publication) => {
-        if (publication.track) {
-          attachRemoteTrack(publication.track);
-        }
-        publication.on("subscribed", (track) => attachRemoteTrack(track));
-        publication.on("unsubscribed", (track) => detachRemoteTrack(track));
-      });
+  const connectParticipantTracks = useCallback((participant: Participant) => {
+    participant.trackPublications.forEach((publication) => {
+      if (publication.track) attachRemoteTrack(publication.track as RemoteTrack);
+    });
+  }, [attachRemoteTrack]);
 
-      participant.on("trackSubscribed", (track) => attachRemoteTrack(track));
-      participant.on("trackUnsubscribed", (track) => detachRemoteTrack(track));
-    },
-    [attachRemoteTrack, detachRemoteTrack]
-  );
-
-  const joinRoom = useCallback(
-    async (roomName: string, remoteName: string) => {
-      try {
-        await ensureMediaPermissions();
-        const token = await fetchTwilioToken(roomName);
-        const Video = (await import("twilio-video")).default;
-
-        const room = await Video.connect(token, {
-          name: roomName,
-          audio: true,
-          video: { width: 640, height: 480 },
-        });
-
-        roomRef.current = room;
-        activeRoomNameRef.current = roomName;
-        setRemoteParticipantName(remoteName);
-        setCallStatus("connected");
-
-        room.localParticipant.videoTracks.forEach((publication) => {
-          if (publication.track) {
-            attachTrack(localVideoRef.current, publication.track);
-          }
-        });
-
-        room.participants.forEach(connectParticipantTracks);
-        room.on("participantConnected", connectParticipantTracks);
-        room.on("disconnected", () => {
-          resetCallState();
-        });
-      } catch (error: unknown) {
-        if (error && typeof error === "object" && "response" in error) {
-          toast.error("Could not connect to call server");
-          resetCallState();
-          return;
-        }
-
-        const message =
-          error instanceof Error ? error.message : "Connection failed";
-
-        if (message === "permission_denied") {
-          resetCallState();
-          return;
-        }
-
-        toast.error("Could not connect to call server");
-        resetCallState();
+  const joinRoom = useCallback(async (roomName: string, remoteName: string) => {
+    try {
+      await ensureMediaPermissions();
+      const credentials = await fetchLiveKitCredentials(roomName);
+      const room = new Room();
+      roomRef.current = room;
+      room.on(RoomEvent.TrackSubscribed, (track) => attachRemoteTrack(track));
+      room.on(RoomEvent.TrackUnsubscribed, (track) => detachRemoteTrack(track));
+      room.on(RoomEvent.ParticipantConnected, (participant) => connectParticipantTracks(participant));
+      room.on(RoomEvent.Disconnected, () => resetCallState());
+      await room.connect(credentials.livekitHost, credentials.token);
+      const localTracks = await createLocalTracks({ audio: true, video: { resolution: { width: 640, height: 480 } } });
+      localTracksRef.current = localTracks;
+      for (const track of localTracks) {
+        await room.localParticipant.publishTrack(track);
+        if (track.kind === Track.Kind.Video) attachTrack(localVideoRef.current, track);
       }
-    },
-    [
-      connectParticipantTracks,
-      ensureMediaPermissions,
-      fetchTwilioToken,
-      resetCallState,
-    ]
-  );
+      room.remoteParticipants.forEach(connectParticipantTracks);
+      activeRoomNameRef.current = roomName;
+      setRemoteParticipantName(remoteName);
+      setCallStatus("connected");
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : "Connection failed";
+      if (message === "permission_denied") resetCallState();
+      else { toast.error("Could not connect to LiveKit call server"); resetCallState(); }
+    }
+  }, [attachRemoteTrack, connectParticipantTracks, detachRemoteTrack, ensureMediaPermissions, fetchLiveKitCredentials, resetCallState]);
 
   const endCall = useCallback(() => {
     const peerId = peerIdRef.current;
     clearRingTimeout();
 
-    if (peerId && user?._id) {
-      const socket = connectSocket();
-      // If the peer never answered we cancel the ring; otherwise end the call.
-      if (callStatusRef.current === "calling") {
-        socket.emit("cancel-call", { calleeId: peerId });
-      } else {
-        socket.emit("end-call", { peerId });
+      if (peerId && user?._id) {
+        const socket = connectSocket();
+        // Server validates the active room and authenticated participant; IDs in this payload are hints only.
+        if (callStatusRef.current === "calling") {
+          socket.emit("cancel-call", { calleeId: peerId });
+        } else {
+          socket.emit("end-call", { roomName: activeRoomNameRef.current });
+        }
       }
-    }
 
     resetCallState();
   }, [clearRingTimeout, resetCallState, user?._id]);
@@ -387,84 +343,43 @@ export function VideoCallProvider({ children }: { children: React.ReactNode }) {
     resetCallState();
   }, [incomingCall, resetCallState, user?._id]);
 
-  const toggleMute = useCallback(() => {
+  const toggleMute = useCallback(async () => {
     const room = roomRef.current;
     if (!room) return;
-
-    room.localParticipant.audioTracks.forEach((publication) => {
-      if (publication.track) {
-        if (isMuted) {
-          publication.track.enable();
-        } else {
-          publication.track.disable();
-        }
-      }
-    });
-    setIsMuted((prev) => !prev);
+    await room.localParticipant.setMicrophoneEnabled(isMuted);
+    setIsMuted(!isMuted);
   }, [isMuted]);
 
-  const toggleVideo = useCallback(() => {
+  const toggleVideo = useCallback(async () => {
     const room = roomRef.current;
     if (!room) return;
-
-    room.localParticipant.videoTracks.forEach((publication) => {
-      if (publication.track && publication.track.name !== "screen") {
-        if (isVideoOff) {
-          publication.track.enable();
-        } else {
-          publication.track.disable();
-        }
-      }
-    });
-    setIsVideoOff((prev) => !prev);
+    await room.localParticipant.setCameraEnabled(isVideoOff);
+    setIsVideoOff(!isVideoOff);
   }, [isVideoOff]);
 
   const toggleScreenShare = useCallback(async () => {
     const room = roomRef.current;
     if (!room) return;
-
     try {
-      if (isScreenSharing && screenTrackRef.current) {
-        room.localParticipant.unpublishTrack(screenTrackRef.current);
-        screenTrackRef.current.stop();
+      if (isScreenSharing) {
+        await room.localParticipant.setScreenShareEnabled(false);
+        screenTrackRef.current?.stop();
         screenTrackRef.current = null;
         setIsScreenSharing(false);
-
-        room.localParticipant.videoTracks.forEach((publication) => {
-          if (publication.track && publication.track.name !== "screen") {
-            attachTrack(localVideoRef.current, publication.track);
-          }
-        });
         return;
       }
-
-      const displayStream = await navigator.mediaDevices.getDisplayMedia({
-        video: true,
-        audio: false,
-      });
-
-      const { LocalVideoTrack } = await import("twilio-video");
-      const screenTrack = new LocalVideoTrack(
-        displayStream.getVideoTracks()[0],
-        { name: "screen" }
-      );
-
-      screenTrackRef.current = screenTrack;
-      await room.localParticipant.publishTrack(screenTrack);
-      attachTrack(localVideoRef.current, screenTrack, SCREEN_CLASS);
+      const tracks = await createLocalScreenTracks({ audio: false });
+      for (const track of tracks) {
+        screenTrackRef.current = track;
+        await room.localParticipant.publishTrack(track);
+        attachTrack(localVideoRef.current, track, SCREEN_CLASS);
+        track.mediaStreamTrack.addEventListener("ended", () => {
+          room.localParticipant.unpublishTrack(track);
+          track.stop(); screenTrackRef.current = null; setIsScreenSharing(false);
+        }, { once: true });
+      }
       setIsScreenSharing(true);
-
-      screenTrack.mediaStreamTrack.onended = () => {
-        if (screenTrackRef.current) {
-          room.localParticipant.unpublishTrack(screenTrackRef.current);
-          screenTrackRef.current.stop();
-          screenTrackRef.current = null;
-          setIsScreenSharing(false);
-        }
-      };
-    } catch {
-      toast.error("Screen sharing was cancelled or denied");
-    }
+    } catch { toast.error("Screen sharing was cancelled or denied"); }
   }, [isScreenSharing]);
 
   const downloadRecording = useCallback(() => {
@@ -506,12 +421,14 @@ export function VideoCallProvider({ children }: { children: React.ReactNode }) {
         hasAudio = true;
       };
 
-      room.localParticipant.audioTracks.forEach((publication) => {
+      room.localParticipant.trackPublications.forEach((publication) => {
+        if (publication.kind !== Track.Kind.Audio) return;
         pipe(publication.track?.mediaStreamTrack);
       });
 
-      room.participants.forEach((participant) => {
-        participant.audioTracks.forEach((publication) => {
+      room.remoteParticipants.forEach((participant) => {
+        participant.trackPublications.forEach((publication) => {
+          if (publication.kind !== Track.Kind.Audio) return;
           pipe(publication.track?.mediaStreamTrack);
         });
       });
@@ -670,6 +587,14 @@ export function VideoCallProvider({ children }: { children: React.ReactNode }) {
       resetCallState();
     };
 
+    const onCallError = ({ message }: { message?: string } = {}) => {
+      toast.error(message || "Call request could not be completed");
+      if (callStatusRef.current === "calling" || callStatusRef.current === "incoming") {
+        clearRingTimeout();
+        resetCallState();
+      }
+    };
+
     const onOnlineUsers = (ids: string[]) => {
       setOnlineUserIds(Array.isArray(ids) ? ids : []);
     };
@@ -680,6 +605,7 @@ export function VideoCallProvider({ children }: { children: React.ReactNode }) {
     socket.on("call-ended", onCallEnded);
     socket.on("call-canceled", onCallCanceled);
     socket.on("call-unavailable", onCallUnavailable);
+    socket.on("call-error", onCallError);
     socket.on("online-users", onOnlineUsers);
 
     return () => {
@@ -689,6 +615,7 @@ export function VideoCallProvider({ children }: { children: React.ReactNode }) {
       socket.off("call-ended", onCallEnded);
       socket.off("call-canceled", onCallCanceled);
       socket.off("call-unavailable", onCallUnavailable);
+      socket.off("call-error", onCallError);
       socket.off("online-users", onOnlineUsers);
     };
   }, [clearRingTimeout, joinRoom, resetCallState, user?._id]);

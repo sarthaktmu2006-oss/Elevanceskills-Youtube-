@@ -88,10 +88,11 @@ export default function PlansPage() {
 
   return (
     <main className="flex-1 p-6 theme-page">
-      <div className="max-w-5xl mx-auto">
-        <h1 className="text-2xl font-bold mb-2">Choose your plan</h1>
-        <p className="theme-text-secondary mb-8">
-          Pick the plan that fits how you watch.
+      <div className="max-w-6xl mx-auto py-4 md:py-10">
+        <p className="mb-3 text-sm font-semibold uppercase tracking-[.16em] text-[var(--yt-red)]">YourTube membership</p>
+        <h1 className="text-3xl md:text-4xl font-bold mb-3">The right plan for every viewer</h1>
+        <p className="theme-text-secondary mb-9 max-w-xl">
+          Choose your viewing time. Upgrade securely whenever you’re ready.
         </p>
 
         {loading ? (
@@ -106,12 +107,12 @@ export default function PlansPage() {
               return (
                 <div
                   key={plan.id}
-                  className={`rounded-xl border p-5 flex flex-col theme-card transition-shadow hover:shadow-md ${
-                    isCurrent ? "border-yellow-500 bg-yellow-500/10" : ""
-                  }`}
+                  className="plan-card"
+                  data-current={isCurrent}
+                  data-featured={plan.id === "gold"}
                 >
                   <div className="flex items-start justify-between gap-2 mb-4">
-                    <h2 className="text-lg font-semibold">
+                    <h2 className="text-xl font-bold capitalize">
                       {formatPlanLabel(plan.id)}
                     </h2>
                     {isCurrent && (
@@ -122,7 +123,7 @@ export default function PlansPage() {
                     )}
                   </div>
 
-                  <p className="text-2xl font-bold mb-1">₹{plan.price}</p>
+                  <p className="text-4xl font-bold tracking-tight mb-1">₹{plan.price}<span className="ml-1 text-sm font-medium theme-text-secondary">{plan.price ? "/ month" : ""}</span></p>
                   <p className="text-xs theme-text-secondary mb-4">
                     {plan.price === 0 ? "Forever" : "per month"}
                   </p>

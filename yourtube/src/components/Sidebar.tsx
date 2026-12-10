@@ -136,7 +136,7 @@ const Sidebar = ({ open = false, onClose }: SidebarProps) => {
   return (
     <>
       {/* Desktop rail — sticky under the 56px header, scrolls independently. */}
-      <aside className="hidden md:block w-60 shrink-0 border-r theme-sidebar sticky top-14 h-[calc(100vh-3.5rem)] overflow-y-auto p-3">
+      <aside aria-label="Main navigation" className="hidden md:block w-60 shrink-0 border-r theme-sidebar sticky top-17 h-[calc(100vh-4.25rem)] overflow-y-auto p-3">
         <NavLinks />
       </aside>
 
