@@ -59,7 +59,7 @@ const Comments = ({ videoId }: CommentsProps) => {
   };
 
   if (loading) {
-    return <div>Loading comments...</div>;
+    return <section aria-busy="true" aria-label="Loading comments" className="space-y-4"><div className="h-6 w-40 rounded skeleton" /><div className="h-20 rounded-2xl skeleton" /><div className="h-16 rounded-2xl skeleton" /></section>;
   }
 
   return (

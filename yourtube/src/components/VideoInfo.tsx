@@ -278,8 +278,7 @@ const VideoInfo = ({ video }: any) => {
         </div>
         <div className={`text-sm leading-relaxed ${showFullDescription ? "" : "line-clamp-3"}`}>
           <p>
-            {video.description ||
-              "Sample video description. This would contain the actual video description from the database."}
+            {video.description || "No description provided."}
           </p>
         </div>
         <Button

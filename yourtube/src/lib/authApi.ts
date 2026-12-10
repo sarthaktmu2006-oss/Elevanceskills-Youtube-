@@ -4,9 +4,7 @@ import { BACKEND_URL } from "./constants";
 
 export interface SigninResponse {
   requiresOtp: true;
-  userId: string;
-  email: string;
-  phone: string;
+  challengeToken: string;
 }
 
 export const signinWithPassword = async (email: string, password: string) => {
@@ -17,9 +15,9 @@ export const signinWithPassword = async (email: string, password: string) => {
   return res.data as SigninResponse;
 };
 
-export const completeLogin = async (userId: string) => {
+export const completeLogin = async (challengeToken: string) => {
   const res = await axios.post(`${BACKEND_URL}/api/auth/complete-login`, {
-    userId,
+    challengeToken,
   });
   return res.data as { result: any; token: string };
 };

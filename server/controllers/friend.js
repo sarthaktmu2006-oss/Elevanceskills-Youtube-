@@ -50,7 +50,7 @@ export const searchUsers = async (req, res) => {
 
 // POST /api/friends/add { userId } -> mutual add
 export const addFriend = async (req, res) => {
-  const { userId } = req.body;
+  const { userId } = req.body || {};
 
   if (!userId || !mongoose.Types.ObjectId.isValid(userId)) {
     return res.status(400).json({ message: "Valid userId is required" });

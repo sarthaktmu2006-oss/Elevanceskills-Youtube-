@@ -16,8 +16,6 @@ import CallFriends from "./VideoCall/CallFriends";
 import { useRouter } from "next/router";
 import { useUser } from "@/lib/useUser";
 import { isFreePlan } from "@/lib/plans";
-import { useTheme } from "@/context/ThemeContext";
-import { Moon, Sun } from "lucide-react";
 
 interface HeaderProps {
   /** Opens the mobile navigation drawer (hamburger button, mobile only). */
@@ -26,7 +24,6 @@ interface HeaderProps {
 
 const Header = ({ onMenuClick }: HeaderProps) => {
   const { user, logout, openAuthDialog, loading } = useUser();
-  const { theme, toggleTheme } = useTheme();
   // const user: any = {
   //   id: "1",
   //   name: "John Doe",
@@ -48,7 +45,7 @@ const Header = ({ onMenuClick }: HeaderProps) => {
     }
   };
   return (
-    <header className="sticky top-0 z-50 flex items-center justify-between gap-4 px-4 h-14 border-b theme-header">
+    <header className="sticky top-0 z-50 flex items-center justify-between gap-4 px-4 h-16 border-b theme-header" role="banner">
       <div className="flex items-center gap-4">
         <Button
           variant="ghost"
@@ -82,7 +79,8 @@ const Header = ({ onMenuClick }: HeaderProps) => {
         <div className="flex flex-1">
           <Input
             type="search"
-            placeholder="Search"
+            placeholder="Search videos, channels..."
+            aria-label="Search videos and channels"
             value={searchQuery}
             onKeyPress={handleKeypress}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -106,18 +104,6 @@ const Header = ({ onMenuClick }: HeaderProps) => {
         </Button>
       </form>
       <div className="flex items-center gap-2">
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={toggleTheme}
-          aria-label="Toggle theme"
-        >
-          {theme === "light" ? (
-            <Moon className="w-5 h-5" />
-          ) : (
-            <Sun className="w-5 h-5" />
-          )}
-        </Button>
         {loading ? (
           <Button variant="ghost" disabled>
             Loading...
@@ -136,8 +122,8 @@ const Header = ({ onMenuClick }: HeaderProps) => {
               </Button>
             )}
             <CallFriends />
-            <Button variant="ghost" size="icon">
-              <Bell className="w-6 h-6" />
+          <Button variant="ghost" size="icon" aria-label="Notifications">
+            <Bell className="w-5 h-5" />
             </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>

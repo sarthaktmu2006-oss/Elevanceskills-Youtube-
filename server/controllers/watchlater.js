@@ -1,9 +1,13 @@
 import watchlater from "../Modals/watchlater.js";
+import mongoose from "mongoose";
+import video from "../Modals/video.js";
 
 export const handlewatchlater = async (req, res) => {
-  const { userId } = req.body;
+  const userId = req.authUser._id;
   const { videoId } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(videoId)) return res.status(400).json({ message: "Invalid video id" });
   try {
+    if (!await video.exists({ _id: videoId })) return res.status(404).json({ message: "Video not found" });
     const exisitingwatchlater = await watchlater.findOne({
       viewer: userId,
       videoid: videoId,
@@ -22,10 +26,12 @@ export const handlewatchlater = async (req, res) => {
 };
 
 export const getallwatchlater = async (req, res) => {
-  const { userId } = req.params;
+  const userId = req.authUser._id;
   try {
     const watchlatervideo = await watchlater
       .find({ viewer: userId })
+      .sort({ createdAt: -1 })
+      .limit(200)
       .populate({
         path: "videoid",
         model: "videofiles",

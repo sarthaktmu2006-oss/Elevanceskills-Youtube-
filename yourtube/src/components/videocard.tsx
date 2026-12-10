@@ -6,7 +6,7 @@ import { formatVideoTitle } from "@/lib/videoUtils";
 
 export default function VideoCard({ video }: any) {
   return (
-    <Link href={`/watch/${video?._id}`} className="group block">
+    <Link href={`/watch/${video?._id}`} className="group block rounded-2xl focus-visible:outline-offset-4" aria-label={`Watch ${formatVideoTitle(video?.videotitle)} by ${video?.videochanel || "unknown channel"}`}>
       <div className="space-y-3">
         <div className="relative aspect-video rounded-xl overflow-hidden theme-bg-secondary">
           <VideoThumbnail filepath={video?.filepath} hoverScale />
